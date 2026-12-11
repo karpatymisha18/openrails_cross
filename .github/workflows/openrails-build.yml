@@ -36,6 +36,28 @@ jobs:
         working-directory: Source
         run: dotnet build RunActivity/RunActivity.csproj --configuration Release --no-restore -p:BuildDotNet=true
 
+      - name: Package Open Rails
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $program = Join-Path $env:GITHUB_WORKSPACE 'Program'
+          $exe = Join-Path $program 'RunActivity.exe'
+          if (-not (Test-Path $exe)) {
+            throw "Build output not found: $exe"
+          }
+          $archive = Join-Path $env:GITHUB_WORKSPACE 'OpenRails-1.6.1-Dispatcher-Crossing-Control.zip'
+          if (Test-Path $archive) { Remove-Item $archive -Force }
+          Compress-Archive -Path (Join-Path $program '*') -DestinationPath $archive -CompressionLevel Optimal
+          Write-Host "Created $archive"
+
+      - name: Upload ready ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenRails-1.6.1-Dispatcher-Crossing-Control
+          path: OpenRails-1.6.1-Dispatcher-Crossing-Control.zip
+          if-no-files-found: error
+          retention-days: 14
+
       - name: Upload Open Rails build
         uses: actions/upload-artifact@v4
         with:
