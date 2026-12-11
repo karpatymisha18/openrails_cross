@@ -617,6 +617,52 @@ namespace Orts.Viewer3D
         }
     }
 
+    /// <summary>
+    /// Controls the separate R-rrcros_lighters.s static object used by many MSTS routes.
+    /// The model's own animation contains the alternating warning lamps. It must be
+    /// held at frame zero while the associated crossing is open and looped only while
+    /// the crossing is warning or closed.
+    /// </summary>
+    public class CrossingLighterShape : PoseableShape
+    {
+        const float MaximumCrossingLinkDistance = 150f;
+        readonly float AnimationFrames;
+        readonly float AnimationSpeed;
+        float AnimationKey;
+
+        public CrossingLighterShape(Viewer viewer, string path, WorldPosition position, ShapeFlags flags)
+            : base(viewer, path, position, flags)
+        {
+            var animation = SharedShape.Animations?.FirstOrDefault();
+            if (animation != null && animation.FrameCount > 0)
+            {
+                AnimationFrames = animation.FrameCount;
+                AnimationSpeed = animation.FrameRate;
+            }
+        }
+
+        public override void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
+        {
+            var crossing = Viewer.Simulator.LevelCrossings.GetNearestCrossing(Location, MaximumCrossingLinkDistance);
+            var active = crossing != null && (crossing.IsWarning || crossing.IsClosed);
+            if (active && AnimationFrames > 0 && AnimationSpeed > 0)
+            {
+                AnimationKey += elapsedTime.ClockSeconds * AnimationSpeed;
+                while (AnimationKey >= AnimationFrames) AnimationKey -= AnimationFrames;
+            }
+            else
+            {
+                // Frame zero is the model's dark / normal state in R-rrcros_lighters.s.
+                AnimationKey = 0;
+            }
+
+            if (SharedShape.Animations?.Count > 0 && AnimationFrames > 0)
+                for (var matrix = 0; matrix < SharedShape.Matrices.Length; ++matrix)
+                    AnimateMatrix(matrix, AnimationKey);
+            SharedShape.PrepareFrame(frame, Location, XNAMatrices, Flags);
+        }
+    }
+
     public class SpeedPostShape : PoseableShape
     {
         SpeedPostObj SpeedPostObj;  // has data on current aligment for the switch
