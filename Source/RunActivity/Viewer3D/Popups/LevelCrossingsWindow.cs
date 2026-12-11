@@ -29,7 +29,35 @@ namespace Orts.Viewer3D.Popups
 
             if (crossings == null || crossings.Count == 0)
             {
-                vbox.Add(new Label(vbox.RemainingWidth, vbox.RemainingHeight, "No level crossings found in this route."));
+                var levelCrossings = Owner.Viewer.Simulator.LevelCrossings;
+                var trackItems = levelCrossings?.TrackCrossingItems;
+                var roadItems = levelCrossings?.RoadCrossingItems;
+                var unlinkedTrackItems = trackItems == null ? 0 :
+                    trackItems.Count(item => item.Value != null && item.Value.CrossingGroup == null);
+
+                if (unlinkedTrackItems > 0)
+                {
+                    vbox.Add(new Label(vbox.RemainingWidth, vbox.RemainingHeight,
+                        "Route database crossings: " + unlinkedTrackItems +
+                        " rail TrItem entries. Scenery links are not loaded yet."));
+                    vbox.Add(new Label(vbox.RemainingWidth, vbox.RemainingHeight,
+                        "Road crossing TrItem entries: " + (roadItems == null ? 0 : roadItems.Count) +
+                        ". Physical crossing groups appear when their LevelCrossingObj scenery is loaded."));
+                    var unlinkedScroll = vbox.AddLayoutScrollboxVertical(vbox.RemainingWidth);
+                    foreach (var item in trackItems.Where(item => item.Value != null && item.Value.CrossingGroup == null)
+                        .OrderBy(item => item.Key))
+                    {
+                        unlinkedScroll.Add(new Label(unlinkedScroll.RemainingWidth, unlinkedScroll.RemainingHeight,
+                            "Unlinked rail crossing TrItemID: " + item.Key +
+                            "   TrackNode: " + item.Value.TrackIndex, LabelAlignment.Left));
+                    }
+                    return vbox;
+                }
+
+                vbox.Add(new Label(vbox.RemainingWidth, vbox.RemainingHeight,
+                    "No rail trXING entries were found in the route TDB."));
+                vbox.Add(new Label(vbox.RemainingWidth, vbox.RemainingHeight,
+                    "Road trXING entries: " + (roadItems == null ? 0 : roadItems.Count)));
                 return vbox;
             }
 
