@@ -39,6 +39,17 @@ namespace Orts.Simulation
 
         public object Program { get; private set; }
 
+        // Snapshot for dispatcher panels and diagnostics. Each physical crossing is represented once.
+        public IList<LevelCrossing> GetCrossings()
+        {
+            return TrackCrossingItems.Values
+                .Select(item => item == null ? null : item.CrossingGroup)
+                .Where(group => group != null)
+                .Distinct()
+                .OrderBy(group => group.Id)
+                .ToList();
+        }
+
         public LevelCrossings(Simulator simulator)
         {
             Simulator = simulator;
