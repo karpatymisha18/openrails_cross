@@ -35,3 +35,14 @@ jobs:
       - name: Build Open Rails
         working-directory: Source
         run: dotnet build RunActivity/RunActivity.csproj --configuration Release --no-restore -p:BuildDotNet=true
+
+      - name: Upload Open Rails build
+        uses: actions/upload-artifact@v4
+        with:
+          name: OpenRails-1.6.1-crossing-control
+          path: |
+            Source/RunActivity/bin/Release/net6-windows/
+            Program/
+          if-no-files-found: error
+          compression-level: 6
+          retention-days: 14
