@@ -85,6 +85,13 @@ namespace Orts.Simulation
         {
             foreach (var train in Simulator.Trains)
                 UpdateCrossings(train, elapsedClockSeconds);
+
+            // Advance each crossing group once after all trains have updated their occupancy.
+            foreach (var crossing in TrackCrossingItems.Values
+                .Select(item => item?.CrossingGroup)
+                .Where(group => group != null)
+                .Distinct())
+                crossing.UpdateState(elapsedClockSeconds);
         }
 
         [CallOnThread("Updater")]
@@ -436,10 +443,16 @@ namespace Orts.Simulation
 
     public class LevelCrossing
     {
+        const float DispatcherWarningDurationSeconds = 10f;
+
         internal readonly List<LevelCrossingItem> Items;
         internal readonly float WarningTime;
         internal readonly float MinimumDistance;
-        
+
+        float WarningElapsedSeconds;
+        public bool IsWarning { get; private set; }
+        public bool IsClosed { get; private set; }
+
         public LevelCrossing(IEnumerable<LevelCrossingItem> items, float warningTime, float minimumDistance)
         {
             Items = new List<LevelCrossingItem>(items);
@@ -449,7 +462,7 @@ namespace Orts.Simulation
                 item.CrossingGroup = this;
         }
 
-        public bool HasTrain
+        bool HasApproachingTrain
         {
             get
             {
@@ -458,6 +471,33 @@ namespace Orts.Simulation
                         return true;
                 return false;
             }
+        }
+
+        // Called on the simulation updater thread, once per crossing group per update.
+        internal void UpdateState(float elapsedClockSeconds)
+        {
+            if (!HasApproachingTrain)
+            {
+                WarningElapsedSeconds = 0;
+                IsWarning = false;
+                IsClosed = false;
+                return;
+            }
+
+            if (!IsClosed)
+            {
+                WarningElapsedSeconds = Math.Min(
+                    DispatcherWarningDurationSeconds,
+                    WarningElapsedSeconds + Math.Max(0, elapsedClockSeconds));
+                IsWarning = WarningElapsedSeconds < DispatcherWarningDurationSeconds;
+                IsClosed = !IsWarning;
+            }
+        }
+
+        // The viewer uses this state to start the gate-closing animation.
+        public bool HasTrain
+        {
+            get { return IsClosed; }
         }
     }
 }
