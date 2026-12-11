@@ -50,6 +50,28 @@ namespace Orts.Simulation
                 .ToList();
         }
 
+        /// <summary>
+        /// Finds the closest registered physical crossing to a scenery object.
+        /// Used by the separate R-rrcros_lighters static animation in route WORLD files.
+        /// </summary>
+        public LevelCrossing GetNearestCrossing(WorldPosition position, float maximumDistance)
+        {
+            LevelCrossing nearest = null;
+            var bestDistanceSquared = (double)maximumDistance * maximumDistance;
+            foreach (var crossing in GetCrossings())
+            {
+                var dx = (crossing.Position.TileX - position.TileX) * 2048.0 + crossing.Position.Location.X - position.Location.X;
+                var dz = (crossing.Position.TileZ - position.TileZ) * 2048.0 + crossing.Position.Location.Z - position.Location.Z;
+                var distanceSquared = dx * dx + dz * dz;
+                if (distanceSquared < bestDistanceSquared)
+                {
+                    bestDistanceSquared = distanceSquared;
+                    nearest = crossing;
+                }
+            }
+            return nearest;
+        }
+
         public LevelCrossings(Simulator simulator)
         {
             Simulator = simulator;
@@ -90,7 +112,7 @@ namespace Orts.Simulation
                 for (var i = 0; i < roadItems.Length; i++)
                     if (!RoadToTrackCrossingItems.ContainsKey(roadItems[i]))
                         RoadToTrackCrossingItems.Add(roadItems[i], trackItems[i]);
-            return new LevelCrossing(trackItems.Union(roadItems), trackIdArray, roadIdArray, warningTime, minimumDistance);
+            return new LevelCrossing(position, trackItems.Union(roadItems), trackIdArray, roadIdArray, warningTime, minimumDistance);
         }
 
         [CallOnThread("Updater")]
@@ -468,6 +490,7 @@ namespace Orts.Simulation
         internal readonly List<LevelCrossingItem> Items;
         internal readonly float WarningTime;
         internal readonly float MinimumDistance;
+        public readonly WorldPosition Position;
         public readonly int[] TrackItemIds;
         public readonly int[] RoadItemIds;
 
@@ -483,8 +506,9 @@ namespace Orts.Simulation
             get { return "TR:" + String.Join("+", TrackItemIds.Select(id => id.ToString()).ToArray()); }
         }
 
-        public LevelCrossing(IEnumerable<LevelCrossingItem> items, int[] trackItemIds, int[] roadItemIds, float warningTime, float minimumDistance)
+        public LevelCrossing(WorldPosition position, IEnumerable<LevelCrossingItem> items, int[] trackItemIds, int[] roadItemIds, float warningTime, float minimumDistance)
         {
+            Position = position;
             Items = new List<LevelCrossingItem>(items);
             TrackItemIds = trackItemIds ?? new int[0];
             RoadItemIds = roadItemIds ?? new int[0];
