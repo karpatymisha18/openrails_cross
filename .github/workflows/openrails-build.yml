@@ -17,6 +17,12 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
+      # MGFXC 3.8.0.1641 is a .NET Core 3.1 tool.
+      - name: Setup .NET Core 3.1 runtime for MGFXC
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 3.1.x
+
       - name: Setup .NET 6 SDK
         uses: actions/setup-dotnet@v4
         with:
