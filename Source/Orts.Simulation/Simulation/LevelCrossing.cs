@@ -39,6 +39,39 @@ namespace Orts.Simulation
 
         public object Program { get; private set; }
 
+        // Snapshot for dispatcher panels and diagnostics. Each physical crossing is represented once.
+        public IList<LevelCrossing> GetCrossings()
+        {
+            return TrackCrossingItems.Values
+                .Select(item => item == null ? null : item.CrossingGroup)
+                .Where(group => group != null)
+                .Distinct()
+                .OrderBy(group => group.Id)
+                .ToList();
+        }
+
+        /// <summary>
+        /// Finds the closest registered physical crossing to a scenery object.
+        /// Used by the separate R-rrcros_lighters static animation in route WORLD files.
+        /// </summary>
+        public LevelCrossing GetNearestCrossing(WorldPosition position, float maximumDistance)
+        {
+            LevelCrossing nearest = null;
+            var bestDistanceSquared = (double)maximumDistance * maximumDistance;
+            foreach (var crossing in GetCrossings())
+            {
+                var dx = (crossing.Position.TileX - position.TileX) * 2048.0 + crossing.Position.Location.X - position.Location.X;
+                var dz = (crossing.Position.TileZ - position.TileZ) * 2048.0 + crossing.Position.Location.Z - position.Location.Z;
+                var distanceSquared = dx * dx + dz * dz;
+                if (distanceSquared < bestDistanceSquared)
+                {
+                    bestDistanceSquared = distanceSquared;
+                    nearest = crossing;
+                }
+            }
+            return nearest;
+        }
+
         public LevelCrossings(Simulator simulator)
         {
             Simulator = simulator;
@@ -69,15 +102,17 @@ namespace Orts.Simulation
         /// <returns>The level crossing object comprising of the specified track and road items plus warning and distance configuration.</returns>
         public LevelCrossing CreateLevelCrossing(WorldPosition position, IEnumerable<int> trackIDs, IEnumerable<int> roadIDs, float warningTime, float minimumDistance)
         {
-            var trackItems = trackIDs.Select(id => TrackCrossingItems[id]).ToArray();
-            var roadItems = roadIDs.Select(id => RoadCrossingItems[id]).ToArray();
+            var trackIdArray = trackIDs.Distinct().ToArray();
+            var roadIdArray = roadIDs.Distinct().ToArray();
+            var trackItems = trackIdArray.Select(id => TrackCrossingItems[id]).ToArray();
+            var roadItems = roadIdArray.Select(id => RoadCrossingItems[id]).ToArray();
             if (trackItems.Length != roadItems.Length)
                 Trace.TraceWarning("{0} level crossing contains {1} rail and {2} road items; expected them to match.", position, trackItems.Length, roadItems.Length);
             if (trackItems.Length >= roadItems.Length)
                 for (var i = 0; i < roadItems.Length; i++)
                     if (!RoadToTrackCrossingItems.ContainsKey(roadItems[i]))
                         RoadToTrackCrossingItems.Add(roadItems[i], trackItems[i]);
-            return new LevelCrossing(trackItems.Union(roadItems), warningTime, minimumDistance);
+            return new LevelCrossing(position, trackItems.Union(roadItems), trackIdArray, roadIdArray, warningTime, minimumDistance);
         }
 
         [CallOnThread("Updater")]
@@ -85,6 +120,13 @@ namespace Orts.Simulation
         {
             foreach (var train in Simulator.Trains)
                 UpdateCrossings(train, elapsedClockSeconds);
+
+            // Advance each crossing group once after all trains have updated their occupancy.
+            foreach (var crossing in TrackCrossingItems.Values
+                .Select(item => item?.CrossingGroup)
+                .Where(group => group != null)
+                .Distinct())
+                crossing.UpdateState(elapsedClockSeconds);
         }
 
         [CallOnThread("Updater")]
@@ -434,22 +476,76 @@ namespace Orts.Simulation
         }
     }
 
+    public enum LevelCrossingControlMode
+    {
+        Automatic,
+        ManualOpen,
+        ManualClosed
+    }
+
     public class LevelCrossing
     {
+        const float DispatcherWarningDurationSeconds = 10f;
+
         internal readonly List<LevelCrossingItem> Items;
         internal readonly float WarningTime;
         internal readonly float MinimumDistance;
-        
-        public LevelCrossing(IEnumerable<LevelCrossingItem> items, float warningTime, float minimumDistance)
+        public readonly WorldPosition Position;
+        public readonly int[] TrackItemIds;
+        public readonly int[] RoadItemIds;
+
+        float WarningElapsedSeconds;
+        LevelCrossingControlMode controlMode = LevelCrossingControlMode.Automatic;
+        public bool IsWarning { get; private set; }
+        public bool IsClosed { get; private set; }
+        public LevelCrossingControlMode ControlMode { get { return controlMode; } }
+
+        // A stable route-local identifier for dispatcher lists and logs.
+        public string Id
         {
+            get { return "TR:" + String.Join("+", TrackItemIds.Select(id => id.ToString()).ToArray()); }
+        }
+
+        public LevelCrossing(WorldPosition position, IEnumerable<LevelCrossingItem> items, int[] trackItemIds, int[] roadItemIds, float warningTime, float minimumDistance)
+        {
+            Position = position;
             Items = new List<LevelCrossingItem>(items);
+            TrackItemIds = trackItemIds ?? new int[0];
+            RoadItemIds = roadItemIds ?? new int[0];
             WarningTime = warningTime;
             MinimumDistance = minimumDistance;
-            foreach (var item in items)
+            foreach (var item in Items)
                 item.CrossingGroup = this;
         }
 
-        public bool HasTrain
+        public bool SetAutomatic()
+        {
+            controlMode = LevelCrossingControlMode.Automatic;
+            WarningElapsedSeconds = 0;
+            return true;
+        }
+
+        public bool SetManualClosed()
+        {
+            controlMode = LevelCrossingControlMode.ManualClosed;
+            IsWarning = false;
+            IsClosed = true;
+            return true;
+        }
+
+        // Opening is refused while a train/consist is detected in this crossing's activation zone.
+        public bool TrySetManualOpen()
+        {
+            if (HasApproachingTrain)
+                return false;
+            controlMode = LevelCrossingControlMode.ManualOpen;
+            WarningElapsedSeconds = 0;
+            IsWarning = false;
+            IsClosed = false;
+            return true;
+        }
+
+        bool HasApproachingTrain
         {
             get
             {
@@ -458,6 +554,44 @@ namespace Orts.Simulation
                         return true;
                 return false;
             }
+        }
+
+        // Called on the simulation updater thread, once per crossing group per update.
+        internal void UpdateState(float elapsedClockSeconds)
+        {
+            if (controlMode == LevelCrossingControlMode.ManualClosed)
+            {
+                IsWarning = false;
+                IsClosed = true;
+                return;
+            }
+
+            if (!HasApproachingTrain)
+            {
+                WarningElapsedSeconds = 0;
+                IsWarning = false;
+                IsClosed = false;
+                return;
+            }
+
+            // A train approaching after a manual-open command returns the crossing to automatic protection.
+            if (controlMode == LevelCrossingControlMode.ManualOpen)
+                controlMode = LevelCrossingControlMode.Automatic;
+
+            if (!IsClosed)
+            {
+                WarningElapsedSeconds = Math.Min(
+                    DispatcherWarningDurationSeconds,
+                    WarningElapsedSeconds + Math.Max(0, elapsedClockSeconds));
+                IsWarning = WarningElapsedSeconds < DispatcherWarningDurationSeconds;
+                IsClosed = !IsWarning;
+            }
+        }
+
+        // The viewer uses this state to start the gate-closing animation.
+        public bool HasTrain
+        {
+            get { return IsClosed; }
         }
     }
 }
