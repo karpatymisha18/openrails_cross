@@ -126,6 +126,16 @@ namespace Orts.Simulation
 
                         var trackIds = crossingObject.trItemIDList.Where(id => id.db == 0).Select(id => id.dbID).Distinct().ToArray();
                         var roadIds = crossingObject.trItemIDList.Where(id => id.db == 1).Select(id => id.dbID).Distinct().ToArray();
+
+                        // Keep the exact WORLD-to-database references in the route log.
+                        // This makes it possible to diagnose missing/invalid links without
+                        // relying on whether the corresponding scenery tile is visible.
+                        Trace.TraceInformation(
+                            "Level crossing WORLD link: file={0}, UID={1}, rail TrItemID=[{2}], road TrItemID=[{3}], all refs=[{4}].",
+                            worldFileName, crossingObject.UID,
+                            String.Join(", ", trackIds), String.Join(", ", roadIds),
+                            String.Join(", ", crossingObject.trItemIDList.Select(id => id.db + ":" + id.dbID)));
+
                         if (trackIds.Length == 0 || roadIds.Length == 0)
                         {
                             Trace.TraceWarning("Level crossing WORLD object UID {0} in {1} has no rail or road TrItemID.", crossingObject.UID, worldFileName);
