@@ -932,7 +932,7 @@ namespace Orts.Viewer3D
 
         public override void PrepareFrame(RenderFrame frame, ElapsedTime elapsedTime)
         {
-            if (CrossingObj.visible != true)
+            if (CrossingObj.visible != true || Crossing == null)
                 return;
 
             if (Opening == Crossing.HasTrain)
