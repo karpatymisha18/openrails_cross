@@ -14,7 +14,7 @@ namespace Orts.Viewer3D.Popups
     {
         public LevelCrossingsWindow(WindowManager owner)
             : base(owner, Window.DecorationSize.X + owner.TextFontDefault.Height * 78,
-                  Window.DecorationSize.Y + owner.TextFontDefault.Height * 24, "Level Crossing Control")
+                  Window.DecorationSize.Y + owner.TextFontDefault.Height * 24, "Level Crossing Control (Ctrl+Shift+X)")
         {
         }
 
