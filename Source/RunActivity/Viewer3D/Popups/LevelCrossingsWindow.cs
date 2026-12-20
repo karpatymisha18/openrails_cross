@@ -57,7 +57,7 @@ namespace Orts.Viewer3D.Popups
                 vbox.Add(new Label(vbox.RemainingWidth, vbox.RemainingHeight,
                     "No rail trXING entries were found in the route TDB."));
                 vbox.Add(new Label(vbox.RemainingWidth, vbox.RemainingHeight,
-                    "Road trXING entries: " + (roadItems == null ? 0 : roadItems.Count)));
+                    "Road trXING entries: " + (emptyStateRoadItems == null ? 0 : emptyStateRoadItems.Count)));
                 return vbox;
             }
 
