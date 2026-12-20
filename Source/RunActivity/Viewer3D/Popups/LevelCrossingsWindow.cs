@@ -107,7 +107,7 @@ namespace Orts.Viewer3D.Popups
             var levelCrossings = Owner.Viewer.Simulator.LevelCrossings;
             var trackItems = levelCrossings?.TrackCrossingItems;
             var roadItems = levelCrossings?.RoadCrossingItems;
-            var unlinkedItems = trackItems == null ? new List<System.Collections.Generic.KeyValuePair<int, LevelCrossingItem>>() :
+            var unlinkedItems = trackItems == null ? new System.Collections.Generic.List<System.Collections.Generic.KeyValuePair<int, LevelCrossingItem>>() :
                 trackItems.Where(item => item.Value != null && item.Value.CrossingGroup == null)
                     .OrderBy(item => item.Key).ToList();
             if (unlinkedItems.Count > 0)
