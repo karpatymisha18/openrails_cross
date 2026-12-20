@@ -82,7 +82,12 @@ namespace Orts.Viewer3D.Popups
 
                 var auto = new Label(Owner.TextFontDefault.Height * 9, controls.RemainingHeight, "[ AUTO ]");
                 auto.Color = Color.LightBlue;
-                auto.Click += (control, point) => { crossing.SetAutomatic(); Layout(); };
+                auto.Click += (control, point) =>
+                {
+                    crossing.SetAutomatic();
+                    Owner.Viewer.MessagesWindow.AddMessage("Crossing " + crossing.Id + ": automatic mode selected.", 5);
+                    Layout();
+                };
                 controls.Add(auto);
 
                 var open = new Label(Owner.TextFontDefault.Height * 10, controls.RemainingHeight, "[ OPEN ]");
@@ -90,14 +95,21 @@ namespace Orts.Viewer3D.Popups
                 open.Click += (control, point) =>
                 {
                     if (!crossing.TrySetManualOpen())
-                        Owner.Viewer.MessagesWindow.AddMessage("Cannot open crossing: train detected in its activation zone.", 5);
+                        Owner.Viewer.MessagesWindow.AddMessage("Cannot open crossing " + crossing.Id + ": train detected in its activation zone.", 5);
+                    else
+                        Owner.Viewer.MessagesWindow.AddMessage("Crossing " + crossing.Id + ": manual open selected.", 5);
                     Layout();
                 };
                 controls.Add(open);
 
                 var close = new Label(Owner.TextFontDefault.Height * 11, controls.RemainingHeight, "[ CLOSE ]");
                 close.Color = Color.OrangeRed;
-                close.Click += (control, point) => { crossing.SetManualClosed(); Layout(); };
+                close.Click += (control, point) =>
+                {
+                    crossing.SetManualClosed();
+                    Owner.Viewer.MessagesWindow.AddMessage("Crossing " + crossing.Id + ": manual close selected.", 5);
+                    Layout();
+                };
                 controls.Add(close);
                 row.AddHorizontalSeparator();
             }
