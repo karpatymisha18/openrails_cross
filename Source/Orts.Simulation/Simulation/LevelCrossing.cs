@@ -24,6 +24,7 @@ using ORTS.Common;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 
 namespace Orts.Simulation
@@ -79,6 +80,74 @@ namespace Orts.Simulation
                 ? GetLevelCrossingsFromDB(simulator.TDB.TrackDB.TrackNodes, simulator.TDB.TrackDB.TrItemTable) : new Dictionary<int, LevelCrossingItem>();
             RoadCrossingItems = simulator.RDB != null && simulator.RDB.RoadTrackDB != null && simulator.RDB.RoadTrackDB.TrackNodes != null && simulator.RDB.RoadTrackDB.TrItemTable != null
                 ? GetLevelCrossingsFromDB(simulator.RDB.RoadTrackDB.TrackNodes, simulator.RDB.RoadTrackDB.TrItemTable) : new Dictionary<int, LevelCrossingItem>();
+
+            // Build the complete route crossing registry from WORLD files at startup.
+            // The 3D viewer streams scenery lazily, so relying on LevelCrossingShape
+            // construction makes the dispatcher list depend on the player's location.
+            LoadRouteCrossingsFromWorldFiles();
+        }
+
+        void LoadRouteCrossingsFromWorldFiles()
+        {
+            var worldPath = Path.Combine(Simulator.RoutePath, "WORLD");
+            if (!Directory.Exists(worldPath))
+            {
+                Trace.TraceWarning("Level crossing scan skipped: WORLD directory not found at {0}.", worldPath);
+                return;
+            }
+
+            string[] worldFiles;
+            try
+            {
+                worldFiles = Directory.GetFiles(worldPath, "*.w", SearchOption.AllDirectories);
+            }
+            catch (Exception error)
+            {
+                Trace.TraceWarning("Unable to enumerate route WORLD files for level crossings: {0}", error);
+                return;
+            }
+
+            var loadedObjects = 0;
+            var registeredCrossings = 0;
+            foreach (var worldFileName in worldFiles)
+            {
+                try
+                {
+                    var worldFile = new WorldFile(worldFileName);
+                    foreach (var crossingObject in worldFile.Tr_Worldfile.OfType<LevelCrossingObj>())
+                    {
+                        loadedObjects++;
+                        if (crossingObject.Position == null)
+                        {
+                            Trace.TraceWarning("Level crossing WORLD object UID {0} in {1} has no Position.", crossingObject.UID, worldFileName);
+                            continue;
+                        }
+
+                        var trackIds = crossingObject.trItemIDList.Where(id => id.db == 0).Select(id => id.dbID).Distinct().ToArray();
+                        var roadIds = crossingObject.trItemIDList.Where(id => id.db == 1).Select(id => id.dbID).Distinct().ToArray();
+                        if (trackIds.Length == 0 || roadIds.Length == 0)
+                        {
+                            Trace.TraceWarning("Level crossing WORLD object UID {0} in {1} has no rail or road TrItemID.", crossingObject.UID, worldFileName);
+                            continue;
+                        }
+
+                        var location = new WorldLocation(worldFile.TileX, worldFile.TileZ,
+                            crossingObject.Position.X, crossingObject.Position.Y, crossingObject.Position.Z);
+                        var position = new WorldPosition(location);
+                        if (CreateLevelCrossing(position, trackIds, roadIds,
+                            crossingObject.levelCrParameters?.warningTime ?? 10f,
+                            crossingObject.levelCrParameters?.minimumDistance ?? 50f) != null)
+                            registeredCrossings++;
+                    }
+                }
+                catch (Exception error)
+                {
+                    Trace.TraceWarning("Unable to scan level crossings in WORLD file {0}: {1}", worldFileName, error);
+                }
+            }
+
+            Trace.TraceInformation("Route level crossing scan: {0} WORLD objects, {1} registered physical crossings, {2} WORLD files.",
+                loadedObjects, registeredCrossings, worldFiles.Length);
         }
 
         static Dictionary<int, LevelCrossingItem> GetLevelCrossingsFromDB(TrackNode[] trackNodes, TrItem[] trItemTable)
@@ -104,6 +173,14 @@ namespace Orts.Simulation
         {
             var trackIdArray = trackIDs.Distinct().ToArray();
             var roadIdArray = roadIDs.Distinct().ToArray();
+
+            // The route-wide WORLD scan may have registered this object before its
+            // scenery tile is streamed. Reuse that group instead of replacing it.
+            var existing = GetCrossings().FirstOrDefault(crossing =>
+                crossing.TrackItemIds.SequenceEqual(trackIdArray) &&
+                crossing.RoadItemIds.SequenceEqual(roadIdArray));
+            if (existing != null)
+                return existing;
 
             // A scenery object can reference stale or missing TDB/RDB item IDs.
             // Do not let one bad reference abort loading of the entire crossing list.
