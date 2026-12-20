@@ -29,11 +29,11 @@ namespace Orts.Viewer3D.Popups
 
             if (crossings == null || crossings.Count == 0)
             {
-                var levelCrossings = Owner.Viewer.Simulator.LevelCrossings;
-                var trackItems = levelCrossings?.TrackCrossingItems;
-                var roadItems = levelCrossings?.RoadCrossingItems;
-                var unlinkedTrackItems = trackItems == null ? 0 :
-                    trackItems.Count(item => item.Value != null && item.Value.CrossingGroup == null);
+                var emptyStateCrossings = Owner.Viewer.Simulator.LevelCrossings;
+                var emptyStateTrackItems = emptyStateCrossings?.TrackCrossingItems;
+                var emptyStateRoadItems = emptyStateCrossings?.RoadCrossingItems;
+                var unlinkedTrackItems = emptyStateTrackItems == null ? 0 :
+                    emptyStateTrackItems.Count(item => item.Value != null && item.Value.CrossingGroup == null);
 
                 if (unlinkedTrackItems > 0)
                 {
@@ -41,10 +41,10 @@ namespace Orts.Viewer3D.Popups
                         "Route database crossings: " + unlinkedTrackItems +
                         " rail TrItem entries. Scenery links are not loaded yet."));
                     vbox.Add(new Label(vbox.RemainingWidth, vbox.RemainingHeight,
-                        "Road crossing TrItem entries: " + (roadItems == null ? 0 : roadItems.Count) +
+                        "Road crossing TrItem entries: " + (emptyStateRoadItems == null ? 0 : emptyStateRoadItems.Count) +
                         ". Physical crossing groups appear when their LevelCrossingObj scenery is loaded."));
                     var unlinkedScroll = vbox.AddLayoutScrollboxVertical(vbox.RemainingWidth);
-                    foreach (var item in trackItems.Where(item => item.Value != null && item.Value.CrossingGroup == null)
+                    foreach (var item in emptyStateTrackItems.Where(item => item.Value != null && item.Value.CrossingGroup == null)
                         .OrderBy(item => item.Key))
                     {
                         unlinkedScroll.Add(new Label(unlinkedScroll.RemainingWidth, unlinkedScroll.RemainingHeight,
