@@ -106,7 +106,7 @@ namespace Orts.Viewer3D
         public CompassWindow CompassWindow { get; private set; } // 0 window
         public TracksDebugWindow TracksDebugWindow { get; private set; } // Control-Alt-F6
         public SignallingDebugWindow SignallingDebugWindow { get; private set; } // Control-Alt-F11 window
-        public LevelCrossingsWindow LevelCrossingsWindow { get; private set; } // Control-Shift-F12 dispatcher window
+        public LevelCrossingsWindow LevelCrossingsWindow { get; private set; } // Toggle with Control-Shift-X
         public ComposeMessage ComposeMessageWindow { get; private set; } // ??? window
         public TrainListWindow TrainListWindow { get; private set; } // for switching driven train
         public TTDetachWindow TTDetachWindow { get; private set; } // for detaching player train in timetable mode
