@@ -613,6 +613,11 @@ namespace Orts.Simulation
         {
             controlMode = LevelCrossingControlMode.Automatic;
             WarningElapsedSeconds = 0;
+            // Restart the automatic warning sequence. Without clearing these
+            // flags, a manually closed crossing remains closed indefinitely
+            // while a train is still in its activation zone.
+            IsWarning = false;
+            IsClosed = false;
             return true;
         }
 
