@@ -101,6 +101,26 @@ namespace Orts.Viewer3D.Popups
                 controls.Add(close);
                 row.AddHorizontalSeparator();
             }
+
+            // Show every TDB rail trXING entry, including entries whose WORLD
+            // LevelCr object has not been streamed into the 3D scene yet.
+            var levelCrossings = Owner.Viewer.Simulator.LevelCrossings;
+            var trackItems = levelCrossings?.TrackCrossingItems;
+            var roadItems = levelCrossings?.RoadCrossingItems;
+            var unlinkedItems = trackItems == null ? new List<System.Collections.Generic.KeyValuePair<int, LevelCrossingItem>>() :
+                trackItems.Where(item => item.Value != null && item.Value.CrossingGroup == null)
+                    .OrderBy(item => item.Key).ToList();
+            if (unlinkedItems.Count > 0)
+            {
+                vbox.Add(new Label(vbox.RemainingWidth, vbox.RemainingHeight,
+                    "Not linked to a loaded WORLD crossing object: " + unlinkedItems.Count +
+                    " rail TrItem entries (road trXING entries: " + (roadItems == null ? 0 : roadItems.Count) + ")."));
+                var unlinkedScroll = vbox.AddLayoutScrollboxVertical(vbox.RemainingWidth);
+                foreach (var item in unlinkedItems)
+                    unlinkedScroll.Add(new Label(unlinkedScroll.RemainingWidth, unlinkedScroll.RemainingHeight,
+                        "Unlinked rail TrItemID: " + item.Key + "   TrackNode: " + item.Value.TrackIndex,
+                        LabelAlignment.Left));
+            }
             return vbox;
         }
 
