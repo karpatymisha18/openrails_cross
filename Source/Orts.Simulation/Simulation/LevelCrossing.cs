@@ -113,7 +113,7 @@ namespace Orts.Simulation
             {
                 try
                 {
-                    var worldFile = new WorldFile(worldFileName);
+                    var worldFile = new WorldFile(worldFileName, new List<TokenID> { TokenID.LevelCr });
                     foreach (var crossingObject in worldFile.Tr_Worldfile.OfType<LevelCrossingObj>())
                     {
                         loadedObjects++;
