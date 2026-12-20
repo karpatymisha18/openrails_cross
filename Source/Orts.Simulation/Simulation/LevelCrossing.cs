@@ -104,14 +104,27 @@ namespace Orts.Simulation
         {
             var trackIdArray = trackIDs.Distinct().ToArray();
             var roadIdArray = roadIDs.Distinct().ToArray();
+
+            // A scenery object can reference stale or missing TDB/RDB item IDs.
+            // Do not let one bad reference abort loading of the entire crossing list.
+            var missingTrackIds = trackIdArray.Where(id => !TrackCrossingItems.ContainsKey(id)).ToArray();
+            var missingRoadIds = roadIdArray.Where(id => !RoadCrossingItems.ContainsKey(id)).ToArray();
+            if (missingTrackIds.Length > 0 || missingRoadIds.Length > 0)
+            {
+                Trace.TraceWarning(
+                    "{0} level crossing was not registered: missing rail TrItemID(s) [{1}], road TrItemID(s) [{2}].",
+                    position, String.Join(", ", missingTrackIds), String.Join(", ", missingRoadIds));
+                return null;
+            }
+
             var trackItems = trackIdArray.Select(id => TrackCrossingItems[id]).ToArray();
             var roadItems = roadIdArray.Select(id => RoadCrossingItems[id]).ToArray();
             if (trackItems.Length != roadItems.Length)
                 Trace.TraceWarning("{0} level crossing contains {1} rail and {2} road items; expected them to match.", position, trackItems.Length, roadItems.Length);
-            if (trackItems.Length >= roadItems.Length)
-                for (var i = 0; i < roadItems.Length; i++)
-                    if (!RoadToTrackCrossingItems.ContainsKey(roadItems[i]))
-                        RoadToTrackCrossingItems.Add(roadItems[i], trackItems[i]);
+            var pairedItems = Math.Min(trackItems.Length, roadItems.Length);
+            for (var i = 0; i < pairedItems; i++)
+                if (!RoadToTrackCrossingItems.ContainsKey(roadItems[i]))
+                    RoadToTrackCrossingItems.Add(roadItems[i], trackItems[i]);
             return new LevelCrossing(position, trackItems.Union(roadItems), trackIdArray, roadIdArray, warningTime, minimumDistance);
         }
 
