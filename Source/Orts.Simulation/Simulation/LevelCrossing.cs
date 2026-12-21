@@ -262,11 +262,13 @@ namespace Orts.Simulation
             foreach (var train in Simulator.Trains)
                 UpdateCrossings(train, elapsedClockSeconds);
 
-            // Advance each crossing group once after all trains have updated their occupancy.
-            foreach (var crossing in TrackCrossingItems.Values
-                .Select(item => item?.CrossingGroup)
-                .Where(group => group != null)
-                .Distinct())
+            // Advance every physical WORLD crossing group. Do not derive this
+            // list from TrackCrossingItems: a TrItem can be referenced by more
+            // than one physical WORLD object, and its CrossingGroup property is
+            // necessarily overwritten as groups are registered. Iterating the
+            // dictionary therefore silently skips earlier physical groups (often
+            // one side of a paired crossing).
+            foreach (var crossing in GetCrossings())
                 crossing.UpdateState(elapsedClockSeconds);
         }
 
