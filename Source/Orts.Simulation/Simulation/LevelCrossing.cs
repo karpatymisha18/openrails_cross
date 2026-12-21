@@ -115,9 +115,9 @@ namespace Orts.Simulation
                 // Only coordinate-tile WORLD files contain level-crossing scenery.
                 // Routes may also contain helper files such as QDirection.w; these
                 // are not named with the MSTS tile coordinate convention.
-                var worldFile = Path.GetFileName(worldFileName);
+                var worldFileLeafName = Path.GetFileName(worldFileName);
                 if (!System.Text.RegularExpressions.Regex.IsMatch(
-                    worldFile, @"^w[+-]\\d{6}[+-]\\d{6}\\.w$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                    worldFileLeafName, @"^w[+-]\d{6}[+-]\d{6}\.w$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
                 {
                     Trace.TraceInformation("Skipping non-tile WORLD file during level crossing scan: {0}.", worldFileName);
                     continue;
