@@ -935,9 +935,12 @@ namespace Orts.Viewer3D
             if (CrossingObj.visible != true || Crossing == null)
                 return;
 
-            if (Opening == Crossing.HasTrain)
+            // Read the desired gate state once per frame. Manual dispatcher commands
+            // must drive the same physical animation as automatic train protection.
+            var gateShouldBeClosed = Crossing.IsGateClosed;
+            if (Opening == gateShouldBeClosed)
             {
-                Opening = !Crossing.HasTrain;
+                Opening = !gateShouldBeClosed;
                 if (Sound != null) Sound.HandleEvent(Opening ? Event.CrossingOpening : Event.CrossingClosing);
             }
 
