@@ -198,6 +198,11 @@ namespace Orts.Simulation
             // scenery tile is streamed. Reuse that group even if the WORLD TrItem
             // references appear in a different order in the streamed scenery object.
             var existing = crossingGroups.FirstOrDefault(crossing =>
+                crossing.Position.TileX == position.TileX &&
+                crossing.Position.TileZ == position.TileZ &&
+                Math.Abs(crossing.Position.Location.X - position.Location.X) < 0.1f &&
+                Math.Abs(crossing.Position.Location.Y - position.Location.Y) < 0.1f &&
+                Math.Abs(crossing.Position.Location.Z - position.Location.Z) < 0.1f &&
                 crossing.TrackItemIds.OrderBy(id => id).SequenceEqual(trackIdArray.OrderBy(id => id)) &&
                 crossing.RoadItemIds.OrderBy(id => id).SequenceEqual(roadIdArray.OrderBy(id => id)));
             if (existing != null)
@@ -607,11 +612,14 @@ namespace Orts.Simulation
         public readonly int[] TrackItemIds;
         public readonly int[] RoadItemIds;
 
+        readonly object stateLock = new object();
         float WarningElapsedSeconds;
         LevelCrossingControlMode controlMode = LevelCrossingControlMode.Automatic;
-        public bool IsWarning { get; private set; }
-        public bool IsClosed { get; private set; }
-        public LevelCrossingControlMode ControlMode { get { return controlMode; } }
+        bool isWarning;
+        bool isClosed;
+        public bool IsWarning { get { lock (stateLock) return isWarning; } }
+        public bool IsClosed { get { lock (stateLock) return isClosed; } }
+        public LevelCrossingControlMode ControlMode { get { lock (stateLock) return controlMode; } }
 
         // A stable route-local identifier for dispatcher lists and logs.
         public string Id
@@ -633,37 +641,43 @@ namespace Orts.Simulation
 
         public bool SetAutomatic()
         {
-            controlMode = LevelCrossingControlMode.Automatic;
-            WarningElapsedSeconds = 0;
-            // Restart the automatic warning sequence. Without clearing these
-            // flags, a manually closed crossing remains closed indefinitely
-            // while a train is still in its activation zone.
-            IsWarning = false;
-            IsClosed = false;
-            return true;
+            lock (stateLock)
+            {
+                controlMode = LevelCrossingControlMode.Automatic;
+                WarningElapsedSeconds = 0;
+                isWarning = false;
+                isClosed = false;
+                return true;
+            }
         }
 
         public bool SetManualClosed()
         {
-            controlMode = LevelCrossingControlMode.ManualClosed;
-            IsWarning = false;
-            IsClosed = true;
-            return true;
+            lock (stateLock)
+            {
+                controlMode = LevelCrossingControlMode.ManualClosed;
+                isWarning = false;
+                isClosed = true;
+                return true;
+            }
         }
 
         // Opening is refused while a train/consist is detected in this crossing's activation zone.
         public bool TrySetManualOpen()
         {
-            if (HasApproachingTrain)
-                return false;
-            controlMode = LevelCrossingControlMode.ManualOpen;
-            WarningElapsedSeconds = 0;
-            IsWarning = false;
-            IsClosed = false;
-            return true;
+            lock (stateLock)
+            {
+                if (HasApproachingTrainLocked)
+                    return false;
+                controlMode = LevelCrossingControlMode.ManualOpen;
+                WarningElapsedSeconds = 0;
+                isWarning = false;
+                isClosed = false;
+                return true;
+            }
         }
 
-        bool HasApproachingTrain
+        bool HasApproachingTrainLocked
         {
             get
             {
@@ -675,41 +689,45 @@ namespace Orts.Simulation
         }
 
         // Called on the simulation updater thread, once per crossing group per update.
+        // The same state lock is used by dispatcher commands and viewer animation reads.
         internal void UpdateState(float elapsedClockSeconds)
         {
-            if (controlMode == LevelCrossingControlMode.ManualClosed)
+            lock (stateLock)
             {
-                IsWarning = false;
-                IsClosed = true;
-                return;
-            }
+                if (controlMode == LevelCrossingControlMode.ManualClosed)
+                {
+                    isWarning = false;
+                    isClosed = true;
+                    return;
+                }
 
-            if (!HasApproachingTrain)
-            {
-                WarningElapsedSeconds = 0;
-                IsWarning = false;
-                IsClosed = false;
-                return;
-            }
+                if (!HasApproachingTrainLocked)
+                {
+                    WarningElapsedSeconds = 0;
+                    isWarning = false;
+                    isClosed = false;
+                    return;
+                }
 
-            // A train approaching after a manual-open command returns the crossing to automatic protection.
-            if (controlMode == LevelCrossingControlMode.ManualOpen)
-                controlMode = LevelCrossingControlMode.Automatic;
+                // A train approaching after a manual-open command returns the crossing to automatic protection.
+                if (controlMode == LevelCrossingControlMode.ManualOpen)
+                    controlMode = LevelCrossingControlMode.Automatic;
 
-            if (!IsClosed)
-            {
-                WarningElapsedSeconds = Math.Min(
-                    DispatcherWarningDurationSeconds,
-                    WarningElapsedSeconds + Math.Max(0, elapsedClockSeconds));
-                IsWarning = WarningElapsedSeconds < DispatcherWarningDurationSeconds;
-                IsClosed = !IsWarning;
+                if (!isClosed)
+                {
+                    WarningElapsedSeconds = Math.Min(
+                        DispatcherWarningDurationSeconds,
+                        WarningElapsedSeconds + Math.Max(0, elapsedClockSeconds));
+                    isWarning = WarningElapsedSeconds < DispatcherWarningDurationSeconds;
+                    isClosed = !isWarning;
+                }
             }
         }
 
         // The viewer uses this state to start the gate-closing animation.
         public bool HasTrain
         {
-            get { return IsClosed; }
+            get { lock (stateLock) return isClosed; }
         }
     }
 }
