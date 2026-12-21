@@ -38,18 +38,16 @@ namespace Orts.Simulation
         public readonly Dictionary<int, LevelCrossingItem> TrackCrossingItems;
         public readonly Dictionary<int, LevelCrossingItem> RoadCrossingItems;
         public readonly Dictionary<LevelCrossingItem, LevelCrossingItem> RoadToTrackCrossingItems = new Dictionary<LevelCrossingItem, LevelCrossingItem>();
+        // Keep physical WORLD crossings independently of the one-to-one TDB item lookup.
+        // Multiple WORLD objects can legitimately reference the same rail TrItem.
+        readonly List<LevelCrossing> crossingGroups = new List<LevelCrossing>();
 
         public object Program { get; private set; }
 
         // Snapshot for dispatcher panels and diagnostics. Each physical crossing is represented once.
         public IList<LevelCrossing> GetCrossings()
         {
-            return TrackCrossingItems.Values
-                .Select(item => item == null ? null : item.CrossingGroup)
-                .Where(group => group != null)
-                .Distinct()
-                .OrderBy(group => group.Id)
-                .ToList();
+            return crossingGroups.OrderBy(group => group.Id).ToList();
         }
 
         /// <summary>
@@ -197,10 +195,11 @@ namespace Orts.Simulation
             var roadIdArray = roadIDs.Distinct().ToArray();
 
             // The route-wide WORLD scan may have registered this object before its
-            // scenery tile is streamed. Reuse that group instead of replacing it.
-            var existing = GetCrossings().FirstOrDefault(crossing =>
-                crossing.TrackItemIds.SequenceEqual(trackIdArray) &&
-                crossing.RoadItemIds.SequenceEqual(roadIdArray));
+            // scenery tile is streamed. Reuse that group even if the WORLD TrItem
+            // references appear in a different order in the streamed scenery object.
+            var existing = crossingGroups.FirstOrDefault(crossing =>
+                crossing.TrackItemIds.OrderBy(id => id).SequenceEqual(trackIdArray.OrderBy(id => id)) &&
+                crossing.RoadItemIds.OrderBy(id => id).SequenceEqual(roadIdArray.OrderBy(id => id)));
             if (existing != null)
                 return existing;
 
@@ -224,7 +223,9 @@ namespace Orts.Simulation
             for (var i = 0; i < pairedItems; i++)
                 if (!RoadToTrackCrossingItems.ContainsKey(roadItems[i]))
                     RoadToTrackCrossingItems.Add(roadItems[i], trackItems[i]);
-            return new LevelCrossing(position, trackItems.Union(roadItems), trackIdArray, roadIdArray, warningTime, minimumDistance);
+            var group = new LevelCrossing(position, trackItems.Union(roadItems), trackIdArray, roadIdArray, warningTime, minimumDistance);
+            crossingGroups.Add(group);
+            return group;
         }
 
         [CallOnThread("Updater")]
