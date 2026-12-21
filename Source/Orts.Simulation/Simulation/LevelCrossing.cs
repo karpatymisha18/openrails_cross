@@ -750,9 +750,18 @@ namespace Orts.Simulation
         }
 
         // The viewer uses this state to start the gate-closing animation.
+        // Manual dispatcher closure is an explicit gate command, not train detection.
+        // Keep it as a first-class animation state so the gate cannot be reopened
+        // by an automatic train-presence update while ManualClosed is selected.
+        public bool IsGateClosed
+        {
+            get { lock (stateLock) return controlMode == LevelCrossingControlMode.ManualClosed || isClosed; }
+        }
+
+        // Retained for existing callers which use this property as a crossing demand.
         public bool HasTrain
         {
-            get { lock (stateLock) return isClosed; }
+            get { lock (stateLock) return controlMode == LevelCrossingControlMode.ManualClosed || isClosed; }
         }
     }
 }
