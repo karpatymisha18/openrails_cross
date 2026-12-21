@@ -477,6 +477,14 @@ namespace Orts.Viewer3D
                     }
                     else if (worldObject.GetType() == typeof(StaticObj))
                     {
+                        // R-rrcros_lighters is a separate animated static in WORLD files,
+                        // not a child of the LevelCr crossing object.
+                        if (String.Equals(Path.GetFileName(shapeFilePath), "R-rrcros_lighters.s", StringComparison.OrdinalIgnoreCase))
+                        {
+                            sceneryObjects.Add(new CrossingLighterShape(viewer, shapeFilePath, worldMatrix, shadowCaster ? ShapeFlags.ShadowCaster : ShapeFlags.None));
+                            continue;
+                        }
+
                         // preTestShape for lookup if it is an animated clock shape with subobjects named as clock hands 
                         StaticShape preTestShape = (new StaticShape(viewer, shapeFilePath, worldMatrix, shadowCaster ? ShapeFlags.ShadowCaster : ShapeFlags.None));
 

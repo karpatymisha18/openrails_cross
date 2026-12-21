@@ -68,6 +68,7 @@ namespace ORTS.Common.Input
         [GetString("Display Compass Window")] DisplayCompassWindow,
         [GetString("Display Train List Window")] DisplayTrainListWindow,
         [GetString("Display EOT List Window")] DisplayEOTListWindow,
+        [GetString("Display Level Crossings Window")] DisplayLevelCrossingsWindow,
         [GetString("Display Control Rectangles")] DisplayControlRectangle,
 
         [GetString("Debug Speed Up")] DebugSpeedUp,

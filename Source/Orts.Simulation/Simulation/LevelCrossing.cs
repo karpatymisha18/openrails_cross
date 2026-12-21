@@ -18,12 +18,14 @@
 // This file is the responsibility of the 3D & Environment Team. 
 
 using Orts.Formats.Msts;
+using Orts.Parsers.Msts;
 using Orts.Simulation.AIs;
 using Orts.Simulation.Physics;
 using ORTS.Common;
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
+using System.IO;
 using System.Linq;
 
 namespace Orts.Simulation
@@ -36,8 +38,39 @@ namespace Orts.Simulation
         public readonly Dictionary<int, LevelCrossingItem> TrackCrossingItems;
         public readonly Dictionary<int, LevelCrossingItem> RoadCrossingItems;
         public readonly Dictionary<LevelCrossingItem, LevelCrossingItem> RoadToTrackCrossingItems = new Dictionary<LevelCrossingItem, LevelCrossingItem>();
+        // Keep physical WORLD crossings independently of the one-to-one TDB item lookup.
+        // Multiple WORLD objects can legitimately reference the same rail TrItem.
+        readonly List<LevelCrossing> crossingGroups = new List<LevelCrossing>();
 
         public object Program { get; private set; }
+
+        // Snapshot for dispatcher panels and diagnostics. Each physical crossing is represented once.
+        public IList<LevelCrossing> GetCrossings()
+        {
+            return crossingGroups.OrderBy(group => group.Id).ToList();
+        }
+
+        /// <summary>
+        /// Finds the closest registered physical crossing to a scenery object.
+        /// Used by the separate R-rrcros_lighters static animation in route WORLD files.
+        /// </summary>
+        public LevelCrossing GetNearestCrossing(WorldPosition position, float maximumDistance)
+        {
+            LevelCrossing nearest = null;
+            var bestDistanceSquared = (double)maximumDistance * maximumDistance;
+            foreach (var crossing in GetCrossings())
+            {
+                var dx = (crossing.Position.TileX - position.TileX) * 2048.0 + crossing.Position.Location.X - position.Location.X;
+                var dz = (crossing.Position.TileZ - position.TileZ) * 2048.0 + crossing.Position.Location.Z - position.Location.Z;
+                var distanceSquared = dx * dx + dz * dz;
+                if (distanceSquared < bestDistanceSquared)
+                {
+                    bestDistanceSquared = distanceSquared;
+                    nearest = crossing;
+                }
+            }
+            return nearest;
+        }
 
         public LevelCrossings(Simulator simulator)
         {
@@ -46,6 +79,95 @@ namespace Orts.Simulation
                 ? GetLevelCrossingsFromDB(simulator.TDB.TrackDB.TrackNodes, simulator.TDB.TrackDB.TrItemTable) : new Dictionary<int, LevelCrossingItem>();
             RoadCrossingItems = simulator.RDB != null && simulator.RDB.RoadTrackDB != null && simulator.RDB.RoadTrackDB.TrackNodes != null && simulator.RDB.RoadTrackDB.TrItemTable != null
                 ? GetLevelCrossingsFromDB(simulator.RDB.RoadTrackDB.TrackNodes, simulator.RDB.RoadTrackDB.TrItemTable) : new Dictionary<int, LevelCrossingItem>();
+
+            // Build the complete route crossing registry from WORLD files at startup.
+            // The 3D viewer streams scenery lazily, so relying on LevelCrossingShape
+            // construction makes the dispatcher list depend on the player's location.
+            LoadRouteCrossingsFromWorldFiles();
+        }
+
+        void LoadRouteCrossingsFromWorldFiles()
+        {
+            var worldPath = Path.Combine(Simulator.RoutePath, "WORLD");
+            if (!Directory.Exists(worldPath))
+            {
+                Trace.TraceWarning("Level crossing scan skipped: WORLD directory not found at {0}.", worldPath);
+                return;
+            }
+
+            string[] worldFiles;
+            try
+            {
+                worldFiles = Directory.GetFiles(worldPath, "*.w", SearchOption.AllDirectories);
+            }
+            catch (Exception error)
+            {
+                Trace.TraceWarning("Unable to enumerate route WORLD files for level crossings: {0}", error);
+                return;
+            }
+
+            var loadedObjects = 0;
+            var registeredCrossings = 0;
+            foreach (var worldFileName in worldFiles)
+            {
+                // Only coordinate-tile WORLD files contain level-crossing scenery.
+                // Routes may also contain helper files such as QDirection.w; these
+                // are not named with the MSTS tile coordinate convention.
+                var worldFileLeafName = Path.GetFileName(worldFileName);
+                if (!System.Text.RegularExpressions.Regex.IsMatch(
+                    worldFileLeafName, @"^w[+-]\d{6}[+-]\d{6}\.w$", System.Text.RegularExpressions.RegexOptions.IgnoreCase))
+                {
+                    Trace.TraceInformation("Skipping non-tile WORLD file during level crossing scan: {0}.", worldFileName);
+                    continue;
+                }
+
+                try
+                {
+                    var worldFile = new WorldFile(worldFileName, new List<TokenID> { TokenID.LevelCr });
+                    foreach (var crossingObject in worldFile.Tr_Worldfile.OfType<LevelCrossingObj>())
+                    {
+                        loadedObjects++;
+                        if (crossingObject.Position == null)
+                        {
+                            Trace.TraceWarning("Level crossing WORLD object UID {0} in {1} has no Position.", crossingObject.UID, worldFileName);
+                            continue;
+                        }
+
+                        var trackIds = crossingObject.trItemIDList.Where(id => id.db == 0).Select(id => id.dbID).Distinct().ToArray();
+                        var roadIds = crossingObject.trItemIDList.Where(id => id.db == 1).Select(id => id.dbID).Distinct().ToArray();
+
+                        // Keep the exact WORLD-to-database references in the route log.
+                        // This makes it possible to diagnose missing/invalid links without
+                        // relying on whether the corresponding scenery tile is visible.
+                        Trace.TraceInformation(
+                            "Level crossing WORLD link: file={0}, UID={1}, rail TrItemID=[{2}], road TrItemID=[{3}], all refs=[{4}].",
+                            worldFileName, crossingObject.UID,
+                            String.Join(", ", trackIds), String.Join(", ", roadIds),
+                            String.Join(", ", crossingObject.trItemIDList.Select(id => id.db + ":" + id.dbID)));
+
+                        if (trackIds.Length == 0 || roadIds.Length == 0)
+                        {
+                            Trace.TraceWarning("Level crossing WORLD object UID {0} in {1} has no rail or road TrItemID.", crossingObject.UID, worldFileName);
+                            continue;
+                        }
+
+                        var location = new WorldLocation(worldFile.TileX, worldFile.TileZ,
+                            crossingObject.Position.X, crossingObject.Position.Y, crossingObject.Position.Z);
+                        var position = new WorldPosition(location);
+                        if (CreateLevelCrossing(position, trackIds, roadIds,
+                            crossingObject.levelCrParameters?.warningTime ?? 10f,
+                            crossingObject.levelCrParameters?.minimumDistance ?? 50f) != null)
+                            registeredCrossings++;
+                    }
+                }
+                catch (Exception error)
+                {
+                    Trace.TraceWarning("Unable to scan level crossings in WORLD file {0}: {1}", worldFileName, error);
+                }
+            }
+
+            Trace.TraceInformation("Route level crossing scan: {0} WORLD objects, {1} registered physical crossings, {2} WORLD files.",
+                loadedObjects, registeredCrossings, worldFiles.Length);
         }
 
         static Dictionary<int, LevelCrossingItem> GetLevelCrossingsFromDB(TrackNode[] trackNodes, TrItem[] trItemTable)
@@ -69,15 +191,69 @@ namespace Orts.Simulation
         /// <returns>The level crossing object comprising of the specified track and road items plus warning and distance configuration.</returns>
         public LevelCrossing CreateLevelCrossing(WorldPosition position, IEnumerable<int> trackIDs, IEnumerable<int> roadIDs, float warningTime, float minimumDistance)
         {
-            var trackItems = trackIDs.Select(id => TrackCrossingItems[id]).ToArray();
-            var roadItems = roadIDs.Select(id => RoadCrossingItems[id]).ToArray();
+            var trackIdArray = trackIDs.Distinct().ToArray();
+            var roadIdArray = roadIDs.Distinct().ToArray();
+
+            // The route-wide WORLD scan may have registered this object before its
+            // scenery tile is streamed. Reuse that group even if the WORLD TrItem
+            // references appear in a different order in the streamed scenery object.
+            var matchingReferences = crossingGroups.Where(crossing =>
+                crossing.TrackItemIds.OrderBy(id => id).SequenceEqual(trackIdArray.OrderBy(id => id)) &&
+                crossing.RoadItemIds.OrderBy(id => id).SequenceEqual(roadIdArray.OrderBy(id => id))).ToArray();
+
+            // Prefer an exact WORLD position match. The streamed scenery object's
+            // position can differ slightly from the position reconstructed by the
+            // route-wide WORLD scan, so fall back to the nearest group with the same
+            // rail/road references. This keeps the dispatcher and animated shape on
+            // the same state object without merging groups that have different refs.
+            var existing = matchingReferences
+                .Where(crossing =>
+                    crossing.Position.TileX == position.TileX &&
+                    crossing.Position.TileZ == position.TileZ &&
+                    Math.Abs(crossing.Position.Location.X - position.Location.X) < 0.1f &&
+                    Math.Abs(crossing.Position.Location.Y - position.Location.Y) < 0.1f &&
+                    Math.Abs(crossing.Position.Location.Z - position.Location.Z) < 0.1f)
+                .FirstOrDefault();
+
+            if (existing == null && matchingReferences.Length > 0)
+            {
+                existing = matchingReferences
+                    .OrderBy(crossing =>
+                    {
+                        var dx = (crossing.Position.TileX - position.TileX) * 2048.0 + crossing.Position.Location.X - position.Location.X;
+                        var dy = crossing.Position.Location.Y - position.Location.Y;
+                        var dz = (crossing.Position.TileZ - position.TileZ) * 2048.0 + crossing.Position.Location.Z - position.Location.Z;
+                        return dx * dx + dy * dy + dz * dz;
+                    })
+                    .FirstOrDefault();
+            }
+
+            if (existing != null)
+                return existing;
+
+            // A scenery object can reference stale or missing TDB/RDB item IDs.
+            // Do not let one bad reference abort loading of the entire crossing list.
+            var missingTrackIds = trackIdArray.Where(id => !TrackCrossingItems.ContainsKey(id)).ToArray();
+            var missingRoadIds = roadIdArray.Where(id => !RoadCrossingItems.ContainsKey(id)).ToArray();
+            if (missingTrackIds.Length > 0 || missingRoadIds.Length > 0)
+            {
+                Trace.TraceWarning(
+                    "{0} level crossing was not registered: missing rail TrItemID(s) [{1}], road TrItemID(s) [{2}].",
+                    position, String.Join(", ", missingTrackIds), String.Join(", ", missingRoadIds));
+                return null;
+            }
+
+            var trackItems = trackIdArray.Select(id => TrackCrossingItems[id]).ToArray();
+            var roadItems = roadIdArray.Select(id => RoadCrossingItems[id]).ToArray();
             if (trackItems.Length != roadItems.Length)
                 Trace.TraceWarning("{0} level crossing contains {1} rail and {2} road items; expected them to match.", position, trackItems.Length, roadItems.Length);
-            if (trackItems.Length >= roadItems.Length)
-                for (var i = 0; i < roadItems.Length; i++)
-                    if (!RoadToTrackCrossingItems.ContainsKey(roadItems[i]))
-                        RoadToTrackCrossingItems.Add(roadItems[i], trackItems[i]);
-            return new LevelCrossing(trackItems.Union(roadItems), warningTime, minimumDistance);
+            var pairedItems = Math.Min(trackItems.Length, roadItems.Length);
+            for (var i = 0; i < pairedItems; i++)
+                if (!RoadToTrackCrossingItems.ContainsKey(roadItems[i]))
+                    RoadToTrackCrossingItems.Add(roadItems[i], trackItems[i]);
+            var group = new LevelCrossing(position, trackItems.Union(roadItems), trackIdArray, roadIdArray, warningTime, minimumDistance);
+            crossingGroups.Add(group);
+            return group;
         }
 
         [CallOnThread("Updater")]
@@ -85,6 +261,15 @@ namespace Orts.Simulation
         {
             foreach (var train in Simulator.Trains)
                 UpdateCrossings(train, elapsedClockSeconds);
+
+            // Advance every physical WORLD crossing group. Do not derive this
+            // list from TrackCrossingItems: a TrItem can be referenced by more
+            // than one physical WORLD object, and its CrossingGroup property is
+            // necessarily overwritten as groups are registered. Iterating the
+            // dictionary therefore silently skips earlier physical groups (often
+            // one side of a paired crossing).
+            foreach (var crossing in GetCrossings())
+                crossing.UpdateState(elapsedClockSeconds);
         }
 
         [CallOnThread("Updater")]
@@ -434,22 +619,90 @@ namespace Orts.Simulation
         }
     }
 
+    public enum LevelCrossingControlMode
+    {
+        Automatic,
+        ManualOpen,
+        ManualClosed
+    }
+
     public class LevelCrossing
     {
+        const float DispatcherWarningDurationSeconds = 10f;
+
         internal readonly List<LevelCrossingItem> Items;
         internal readonly float WarningTime;
         internal readonly float MinimumDistance;
-        
-        public LevelCrossing(IEnumerable<LevelCrossingItem> items, float warningTime, float minimumDistance)
+        public readonly WorldPosition Position;
+        public readonly int[] TrackItemIds;
+        public readonly int[] RoadItemIds;
+
+        readonly object stateLock = new object();
+        float WarningElapsedSeconds;
+        LevelCrossingControlMode controlMode = LevelCrossingControlMode.Automatic;
+        bool isWarning;
+        bool isClosed;
+        public bool IsWarning { get { lock (stateLock) return isWarning; } }
+        public bool IsClosed { get { lock (stateLock) return isClosed; } }
+        public LevelCrossingControlMode ControlMode { get { lock (stateLock) return controlMode; } }
+
+        // A stable route-local identifier for dispatcher lists and logs.
+        public string Id
         {
+            get { return "TR:" + String.Join("+", TrackItemIds.Select(id => id.ToString()).ToArray()); }
+        }
+
+        public LevelCrossing(WorldPosition position, IEnumerable<LevelCrossingItem> items, int[] trackItemIds, int[] roadItemIds, float warningTime, float minimumDistance)
+        {
+            Position = position;
             Items = new List<LevelCrossingItem>(items);
+            TrackItemIds = trackItemIds ?? new int[0];
+            RoadItemIds = roadItemIds ?? new int[0];
             WarningTime = warningTime;
             MinimumDistance = minimumDistance;
-            foreach (var item in items)
+            foreach (var item in Items)
                 item.CrossingGroup = this;
         }
 
-        public bool HasTrain
+        public bool SetAutomatic()
+        {
+            lock (stateLock)
+            {
+                controlMode = LevelCrossingControlMode.Automatic;
+                WarningElapsedSeconds = 0;
+                isWarning = false;
+                isClosed = false;
+                return true;
+            }
+        }
+
+        public bool SetManualClosed()
+        {
+            lock (stateLock)
+            {
+                controlMode = LevelCrossingControlMode.ManualClosed;
+                isWarning = false;
+                isClosed = true;
+                return true;
+            }
+        }
+
+        // Opening is refused while a train/consist is detected in this crossing's activation zone.
+        public bool TrySetManualOpen()
+        {
+            lock (stateLock)
+            {
+                if (HasApproachingTrainLocked)
+                    return false;
+                controlMode = LevelCrossingControlMode.ManualOpen;
+                WarningElapsedSeconds = 0;
+                isWarning = false;
+                isClosed = false;
+                return true;
+            }
+        }
+
+        bool HasApproachingTrainLocked
         {
             get
             {
@@ -458,6 +711,57 @@ namespace Orts.Simulation
                         return true;
                 return false;
             }
+        }
+
+        // Called on the simulation updater thread, once per crossing group per update.
+        // The same state lock is used by dispatcher commands and viewer animation reads.
+        internal void UpdateState(float elapsedClockSeconds)
+        {
+            lock (stateLock)
+            {
+                if (controlMode == LevelCrossingControlMode.ManualClosed)
+                {
+                    isWarning = false;
+                    isClosed = true;
+                    return;
+                }
+
+                if (!HasApproachingTrainLocked)
+                {
+                    WarningElapsedSeconds = 0;
+                    isWarning = false;
+                    isClosed = false;
+                    return;
+                }
+
+                // A train approaching after a manual-open command returns the crossing to automatic protection.
+                if (controlMode == LevelCrossingControlMode.ManualOpen)
+                    controlMode = LevelCrossingControlMode.Automatic;
+
+                if (!isClosed)
+                {
+                    WarningElapsedSeconds = Math.Min(
+                        DispatcherWarningDurationSeconds,
+                        WarningElapsedSeconds + Math.Max(0, elapsedClockSeconds));
+                    isWarning = WarningElapsedSeconds < DispatcherWarningDurationSeconds;
+                    isClosed = !isWarning;
+                }
+            }
+        }
+
+        // The viewer uses this state to start the gate-closing animation.
+        // Manual dispatcher closure is an explicit gate command, not train detection.
+        // Keep it as a first-class animation state so the gate cannot be reopened
+        // by an automatic train-presence update while ManualClosed is selected.
+        public bool IsGateClosed
+        {
+            get { lock (stateLock) return controlMode == LevelCrossingControlMode.ManualClosed || isClosed; }
+        }
+
+        // Retained for existing callers which use this property as a crossing demand.
+        public bool HasTrain
+        {
+            get { lock (stateLock) return controlMode == LevelCrossingControlMode.ManualClosed || isClosed; }
         }
     }
 }
