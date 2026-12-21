@@ -197,14 +197,37 @@ namespace Orts.Simulation
             // The route-wide WORLD scan may have registered this object before its
             // scenery tile is streamed. Reuse that group even if the WORLD TrItem
             // references appear in a different order in the streamed scenery object.
-            var existing = crossingGroups.FirstOrDefault(crossing =>
-                crossing.Position.TileX == position.TileX &&
-                crossing.Position.TileZ == position.TileZ &&
-                Math.Abs(crossing.Position.Location.X - position.Location.X) < 0.1f &&
-                Math.Abs(crossing.Position.Location.Y - position.Location.Y) < 0.1f &&
-                Math.Abs(crossing.Position.Location.Z - position.Location.Z) < 0.1f &&
+            var matchingReferences = crossingGroups.Where(crossing =>
                 crossing.TrackItemIds.OrderBy(id => id).SequenceEqual(trackIdArray.OrderBy(id => id)) &&
-                crossing.RoadItemIds.OrderBy(id => id).SequenceEqual(roadIdArray.OrderBy(id => id)));
+                crossing.RoadItemIds.OrderBy(id => id).SequenceEqual(roadIdArray.OrderBy(id => id))).ToArray();
+
+            // Prefer an exact WORLD position match. The streamed scenery object's
+            // position can differ slightly from the position reconstructed by the
+            // route-wide WORLD scan, so fall back to the nearest group with the same
+            // rail/road references. This keeps the dispatcher and animated shape on
+            // the same state object without merging groups that have different refs.
+            var existing = matchingReferences
+                .Where(crossing =>
+                    crossing.Position.TileX == position.TileX &&
+                    crossing.Position.TileZ == position.TileZ &&
+                    Math.Abs(crossing.Position.Location.X - position.Location.X) < 0.1f &&
+                    Math.Abs(crossing.Position.Location.Y - position.Location.Y) < 0.1f &&
+                    Math.Abs(crossing.Position.Location.Z - position.Location.Z) < 0.1f)
+                .FirstOrDefault();
+
+            if (existing == null && matchingReferences.Length > 0)
+            {
+                existing = matchingReferences
+                    .OrderBy(crossing =>
+                    {
+                        var dx = (crossing.Position.TileX - position.TileX) * 2048.0 + crossing.Position.Location.X - position.Location.X;
+                        var dy = crossing.Position.Location.Y - position.Location.Y;
+                        var dz = (crossing.Position.TileZ - position.TileZ) * 2048.0 + crossing.Position.Location.Z - position.Location.Z;
+                        return dx * dx + dy * dy + dz * dz;
+                    })
+                    .FirstOrDefault();
+            }
+
             if (existing != null)
                 return existing;
 
